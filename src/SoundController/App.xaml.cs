@@ -24,6 +24,18 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private ServiceProvider? _services;
     private bool _servicesDisposed;
+
+    // Set once shutdown begins (Exit, removal, or Windows session end). After
+    // that the provider may already be disposed, so the unhandled-exception
+    // handler must neither resolve services nor show a modal MessageBox: a
+    // throwing handler crashed the process mid-shutdown, and the resulting
+    // Windows Error Reporting run blocked a Windows shutdown ("restart/shutdown
+    // failed", User32 event 1073, 2026-12-03).
+    private bool _shuttingDown;
+
+    // Captured at startup so logging keeps working after the provider is
+    // disposed; FileLoggerProvider stays writable after disposal.
+    private ILogger<App>? _logger;
     private TrayController? _tray;
     private SettingsWindow? _settingsWindow;
 
@@ -55,6 +67,7 @@ public partial class App : Application
         var services = BuildServices();
         _services = services;
         var logger = services.GetRequiredService<ILogger<App>>();
+        _logger = logger;
         logger.LogInformation("SoundController starting");
 
         var settingsService = services.GetRequiredService<SettingsService>();
@@ -199,7 +212,16 @@ public partial class App : Application
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        _services?.GetRequiredService<ILogger<App>>().LogError(e.Exception, "Unhandled UI exception");
+        _logger?.LogError(e.Exception, "Unhandled UI exception");
+
+        if (_shuttingDown)
+        {
+            // Late dispatcher work (e.g. a status update queued just before
+            // teardown) can fail against disposed objects. The app is leaving
+            // anyway; a MessageBox here would hold Windows shutdown open.
+            e.Handled = true;
+            return;
+        }
 
         if (_tray is null)
         {
@@ -230,7 +252,8 @@ public partial class App : Application
     /// </summary>
     private void RemoveAppDataAndExit()
     {
-        var logger = _services?.GetRequiredService<ILogger<App>>();
+        _shuttingDown = true;
+        var logger = _logger;
 
         // Resolve before disposal; the provider is unusable afterwards.
         AppCleanupService? cleanup = null;
@@ -276,7 +299,7 @@ public partial class App : Application
         }
 
         _servicesDisposed = true;
-        var logger = _services.GetService<ILogger<App>>();
+        var logger = _logger;
 
         try
         {
@@ -292,8 +315,34 @@ public partial class App : Application
         _services.Dispose();
     }
 
+    /// <summary>
+    /// Windows is logging off or shutting down. WPF calls Shutdown right after
+    /// this returns; stop restore work now so device events fired while
+    /// Windows tears down audio endpoints (monitors, USB) do not start restore
+    /// passes and default-device writes during shutdown.
+    /// </summary>
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        _shuttingDown = true;
+        _logger?.LogInformation("Windows session ending ({Reason}); shutting down", e.ReasonSessionEnding);
+
+        try
+        {
+            _services?.GetService<RestoreCoordinator>()?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Stopping restore coordinator at session end failed");
+        }
+
+        base.OnSessionEnding(e);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        _shuttingDown = true;
+        _logger?.LogInformation("SoundController exiting");
+
         // Deterministic shutdown order (agents.md): stop user-facing surfaces
         // first, then background work, then resources.
         try
@@ -302,7 +351,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            _services?.GetService<ILogger<App>>()?.LogWarning(ex, "Tray disposal failed");
+            _logger?.LogWarning(ex, "Tray disposal failed");
         }
 
         DisposeServices();

@@ -112,6 +112,25 @@ display names are shown for readability, while endpoint IDs are persisted.
       capture into the active configuration, tray radio toggle, and a
       settings-window configuration selector with Make active.
 
+## Follow-ups
+
+- Sonar polling cost: `SonarPollingInterval` is 500 ms, and each library
+  polling tick issues roughly six localhost HTTP requests (mode, volume
+  settings, classic and stream redirections, stream monitoring, selected
+  configs), about 12 requests per second for the whole session. Measure
+  whether 1-2 s still detects GG-side redirection changes quickly enough,
+  and keep the justification comment in sync if the value changes.
+- Tray icon handles: `TrayController.SetIcon` creates a new HICON on every
+  status change and keeps it until exit (about two per restore pass). Cache
+  one icon per `ProtectionState` and skip redundant updates, so long
+  sessions cannot accumulate GDI handles.
+- Restore passes reload settings from disk each time; serve them from the
+  last `SettingsService.Saved` snapshot instead.
+- `SonarService.StopAsync` blocks the UI thread in `OnExit` with
+  `GetAwaiter().GetResult()` (the library uses `ConfigureAwait(false)`, so
+  it cannot deadlock, but it violates the async guideline). Bound it with a
+  short timeout or move the stop off the dispatcher.
+
 ## Verification
 
 - `dotnet build SoundController.sln`

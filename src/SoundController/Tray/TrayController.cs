@@ -39,6 +39,12 @@ public sealed class TrayController : IDisposable
     private AppSettings? _lastSettings;
     private readonly List<IntPtr> _liveIconHandles = new();
 
+    // Dispatcher callbacks queued by background status/settings events can
+    // run after Dispose (shutdown raced a restore pass). They check this flag
+    // instead of touching the disposed icon; Dispose and the callbacks both
+    // run on the UI thread, so no lock is needed.
+    private bool _disposed;
+
     /// <summary>Raised when the user asks for the settings window.</summary>
     public event Action? OpenSettingsRequested;
 
@@ -299,6 +305,11 @@ public sealed class TrayController : IDisposable
         // Fired from background continuations; marshal the visual update.
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _activeProfileId = profileId;
             SyncProfileChecks();
         });
@@ -311,6 +322,11 @@ public sealed class TrayController : IDisposable
         _lastSettings = settings;
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _autoRestoreItem.IsChecked = settings.AutoRestoreEnabled;
             _autostartItem.IsChecked = settings.StartWithWindows;
             _activeProfileId = settings.ActiveProfileId;
@@ -384,6 +400,11 @@ public sealed class TrayController : IDisposable
         // Events arrive from background threads; marshal the visual update.
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             _statusItem.Header = status.Message;
             _icon.ToolTipText = $"SoundController - {status.Message}";
             SetIcon(status.State);
@@ -451,6 +472,12 @@ public sealed class TrayController : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         _coordinator.StatusChanged -= OnStatusChanged;
         _coordinator.ActiveProfileChanged -= OnActiveProfileChanged;
         _settingsService.Saved -= OnSettingsSaved;

@@ -94,6 +94,15 @@ manual edits later.
   device or network I/O on the UI thread.
 - Prevent duplicate restore operations with serialized or coalesced execution,
   not a collection of loosely coordinated boolean flags.
+- Code that can run during or after shutdown (the dispatcher's unhandled
+  exception handler, `Dispatcher.BeginInvoke` callbacks queued by background
+  events) must not resolve services from the provider or touch disposed UI
+  objects, and must not show a MessageBox once shutdown has begun. A
+  crash or modal dialog at that point blocks Windows shutdown. Use the
+  logger captured at startup and check the owner's disposed flag.
+- Windows session end (`OnSessionEnding`) stops the restore coordinator
+  before WPF's normal `OnExit` teardown: endpoints vanish during shutdown and
+  must not start restore passes or default-device writes.
 
 ## Coding Conventions
 

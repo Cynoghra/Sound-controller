@@ -8,6 +8,17 @@ follow [SemVer](https://semver.org/) while the project is pre-1.0.
 
 ### Fixed
 
+- SoundController no longer crashes while exiting, which could block a
+  Windows shutdown. A status update queued just before teardown could fail
+  against the disposed tray icon, and the unhandled-exception handler then
+  threw itself because it resolved its logger from the already-disposed
+  service provider; the resulting crash report held shutdown open (Windows
+  logged "restart/shutdown failed"). The handler now uses a logger captured
+  at startup and stays silent (no MessageBox) once shutdown has begun, the
+  tray ignores updates after disposal, and restore work stops as soon as
+  Windows signals the session is ending, so device events fired during
+  shutdown no longer trigger restore passes.
+
 - Sonar Microphone redirections are now actually applied. The library's
   `SetMicDeviceAsync` targets a Streamer-mode endpoint
   (`streamRedirections/mic/...`) that never changes the Classic-mode mic
